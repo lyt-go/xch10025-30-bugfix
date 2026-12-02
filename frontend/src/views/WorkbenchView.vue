@@ -94,6 +94,24 @@
             >
               {{ action }}
             </button>
+            <button
+              v-if="hasCoverageCheck"
+              class="link"
+              type="button"
+              :data-testid="`coverage-${row.id}`"
+              @click="openCoverage(row)"
+            >
+              覆盖核查
+            </button>
+            <button
+              v-if="hasCoverageCheck && row.status === '已发布'"
+              class="link"
+              type="button"
+              :data-testid="`credential-${row.id}`"
+              @click="openCredential(row)"
+            >
+              发布凭据
+            </button>
           </td>
         </tr>
         <tr v-if="!rows.length">
@@ -146,22 +164,123 @@
 
     <footer class="page-foot">
       <span>共 {{ total }} 条{{ meta.name }}记录</span>
+      <span v-if="actionMessage" class="action-text">{{ actionMessage }}</span>
       <span v-if="errorMessage" class="error-text">{{ errorMessage }}</span>
     </footer>
+
+    <!-- 年度总结：逐物种覆盖核查 -->
+    <div v-if="coveragePreview" class="panel coverage-panel" data-testid="coverage-preview">
+      <header class="panel-head">
+        <h4>覆盖核查 · {{ coveragePreview.报告年份 }}（{{ coveragePreview.报告期间?.开始 }} ~ {{ coveragePreview.报告期间?.结束 }}）</h4>
+        <button class="btn ghost" type="button" @click="closeCoverage">关闭</button>
+      </header>
+      <p v-if="!coveragePreview.ok" class="error-text">{{ coveragePreview.message }}</p>
+      <template v-else>
+        <p class="coverage-summary" :class="{ 'coverage-blocked': coveragePreview.缺失超过半数 }">
+          覆盖 {{ coveragePreview.物种总数! - coveragePreview.缺口数! }}/{{ coveragePreview.物种总数 }}，
+          缺口 {{ coveragePreview.缺口数 }}
+          · {{ coveragePreview.拦截口径 }}
+          <strong v-if="coveragePreview.缺失超过半数">已拒绝（缺口超过半数），稿件保留</strong>
+          <strong v-else>可发布</strong>
+        </p>
+        <table class="data-table">
+          <thead>
+            <tr><th>物种</th><th>结果</th><th>可用设备（佩戴对象 / 部署 / 现场组）</th><th>不可用设备与原因</th></tr>
+          </thead>
+          <tbody>
+            <tr v-for="sp in coveragePreview.物种核查" :key="sp.物种" :class="{ 'row-pending': sp.缺口 }">
+              <td>{{ sp.物种 }}</td>
+              <td>
+                <span class="status-badge" :class="sp.已覆盖 ? 'status-已审核' : 'status-异常数据'">
+                  {{ sp.已覆盖 ? '已覆盖' : '缺口' }}
+                </span>
+              </td>
+              <td>
+                <div v-for="d in sp.可用设备" :key="d.设备编号" class="device-line">
+                  <strong>{{ d.设备编号 }}</strong>
+                  {{ d.佩戴对象 }}
+                  <span v-if="d.部署代号" class="chip">{{ d.部署代号 }}</span>
+                  <span v-if="d.现场组" class="chip">{{ d.现场组 }}</span>
+                  <span v-if="d.原稿已核" class="chip chip-ok">原稿已核</span>
+                  <span v-if="d.待生效更正" class="chip chip-warn">
+                    更正复核中→{{ d.待生效更正.拟更正为 }}（未生效）
+                  </span>
+                </div>
+                <span v-if="!sp.可用设备.length" class="no-ref">无可核设备</span>
+              </td>
+              <td class="excluded-cell">
+                <div v-for="d in sp.不可用设备" :key="d.设备编号" class="excluded-line">
+                  {{ d.设备编号 }}（{{ d.佩戴对象 || '—' }}）：{{ d.原因 }}
+                </div>
+                <span v-if="!sp.不可用设备.length" class="no-ref">—</span>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </template>
+    </div>
+
+    <!-- 已发布报告：发布覆盖凭据（当次快照，不随设备更新改变） -->
+    <div v-if="credential" class="panel coverage-panel" data-testid="credential-panel">
+      <header class="panel-head">
+        <h4>发布覆盖凭据</h4>
+        <button class="btn ghost" type="button" @click="closeCredential">关闭</button>
+      </header>
+      <p v-if="!credential.ok" class="error-text">{{ credential.message }}</p>
+      <template v-else-if="credential.发布覆盖凭据">
+        <p class="coverage-summary">
+          凭据编号 {{ credential.发布覆盖凭据.凭据编号 }} · 发布人 {{ credential.发布覆盖凭据.发布人 }}
+          · {{ credential.发布覆盖凭据.发布时间 }} · {{ credential.发布覆盖凭据.采证口径 }}
+        </p>
+        <p class="coverage-summary">
+          复核：{{ credential.覆盖复核状态 }}
+          <span v-if="credential.复核现场组"> · 采证现场组 {{ credential.复核现场组 }}</span>
+          · {{ credential.说明 }}
+        </p>
+        <table class="data-table">
+          <thead>
+            <tr><th>物种</th><th>设备编号</th><th>实际佩戴对象</th><th>部署</th><th>现场组</th><th>归属状态</th></tr>
+          </thead>
+          <tbody>
+            <tr v-for="u in credential.审核采用设备" :key="u.设备编号">
+              <td>{{ u.物种 }}</td>
+              <td>{{ u.设备编号 }}</td>
+              <td>{{ u.佩戴对象 }}</td>
+              <td>{{ u.部署代号 || '—' }}<span v-if="u.原稿已核" class="chip chip-ok">原稿已核</span></td>
+              <td>{{ u.现场组 || '—' }}</td>
+              <td>{{ u.归属更正 }}</td>
+            </tr>
+          </tbody>
+        </table>
+        <div v-if="credential.复核事项?.length" class="review-list">
+          <h5>复核事项</h5>
+          <div v-for="(item, i) in credential.复核事项" :key="i" class="review-item">
+            <span class="chip">{{ item['类型'] }}</span>
+            <span>{{ item['设备编号'] }}</span>
+            <span class="chip" :class="item['状态'] === '已完成' ? 'chip-ok' : 'chip-warn'">{{ item['状态'] }}</span>
+            <span v-if="item['更正为新物种']">→ {{ item['更正为新物种'] }}</span>
+            <span v-if="item['原因']" class="no-ref">{{ item['原因'] }}</span>
+          </div>
+        </div>
+        <p v-else class="no-ref">暂无复核事项</p>
+      </template>
+    </div>
   </section>
 </template>
 
 <script setup lang="ts">
 import { availableRoles, useWorkbench } from '@/composables/useWorkbench'
 
-const props = defineProps<{ moduleKey: string }>()
+const props = defineProps<{ moduleKey: string; currentRole?: string }>()
 const {
-  meta, rows, total, errorMessage, filters, filterFields, showCreate, creating,
+  meta, rows, total, errorMessage, actionMessage, filters, filterFields, showCreate, creating,
   createValues, createWarnings, expandedRow, currentRole, canCreate, crossRefs,
   stats, statusSummary, getRowRefs, toggleRowRefs, getAvailableActions,
   isWarnAction, isActionDisabled, onFieldChange, resetFilters, exportRows,
-  openCreate, submitCreate, runAction,
-} = useWorkbench(() => props.moduleKey)
+  openCreate, submitCreate, runAction, reload,
+  coveragePreview, coverageEntryId, credential, hasCoverageCheck,
+  openCoverage, closeCoverage, openCredential, closeCredential,
+} = useWorkbench(() => props.moduleKey, () => props.currentRole ?? '')
 </script>
 
 <style scoped>
@@ -249,4 +368,27 @@ const {
 .field-warn { color: #b45309; font-weight: normal; }
 .legend-item { margin-right: 12px; color: #94a3b8; font-size: 12px; }
 .legend-active { color: #1f2937; font-weight: 500; }
+.action-text { color: #175849; font-size: 12px; flex: 1; }
+.panel { margin: 12px 0; padding: 16px; background: #fff; border: 1px solid #d8dee6; border-radius: 8px; }
+.panel-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+.panel-head h4 { margin: 0; }
+.coverage-summary { font-size: 13px; color: #50665e; margin: 6px 0; }
+.coverage-summary strong { margin-left: 8px; color: #166534; }
+.coverage-blocked strong, .coverage-blocked { color: #b42318; }
+.device-line, .excluded-line { font-size: 12px; margin: 2px 0; }
+.excluded-line { color: #92400e; }
+.excluded-cell { max-width: 26em; }
+.chip {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 8px;
+  background: #eef2f6;
+  font-size: 11px;
+  color: #475569;
+}
+.chip-ok { background: #dcfce7; color: #166534; }
+.chip-warn { background: #fee2e2; color: #991b1b; }
+.review-list h5 { margin: 12px 0 6px; }
+.review-item { font-size: 12px; margin: 4px 0; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 </style>

@@ -3,4 +3,5 @@ from __future__ import annotations
 
 from app.routers import resource, cross_module
 
-ROUTERS = [resource, cross_module]
+# 固定前缀的跨模块路由必须先注册，否则会被资源路由 /api/{module}/{entry_id} 抢先匹配。
+ROUTERS = [cross_module, resource]

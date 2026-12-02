@@ -94,5 +94,25 @@ def create_entry(module: str, payload: EntryPayload) -> ActionResult:
 @router.post("/{module}/{entry_id}/actions", response_model=ActionResult)
 def run_action(module: str, entry_id: int, payload: ActionPayload) -> ActionResult:
     service = require_service(module)
-    entry, message = service.run_action(entry_id, payload.action.strip())
+    context = payload.model_dump(exclude={"action"}, exclude_none=True)
+    entry, message = service.run_action(entry_id, payload.action.strip(), context)
     return ActionResult(ok=entry is not None, message=message, entry=entry)
+
+
+@router.get("/{module}/{entry_id}/coverage", response_model=dict)
+def coverage_preview(module: str, entry_id: int) -> dict[str, Any]:
+    """年度总结待发布稿的覆盖核查：逐物种缺口与可用设备。"""
+    service = require_service(module)
+    if not hasattr(service, "coverage_preview"):
+        raise HTTPException(status_code=404, detail=f"模块 {module} 不支持覆盖核查")
+    return service.coverage_preview(entry_id)
+
+
+@router.get("/{module}/{entry_id}/credential", response_model=dict)
+def publish_credential(module: str, entry_id: int) -> dict[str, Any]:
+    """已发布报告的发布覆盖凭据：当次设备号与佩戴对象快照。"""
+    service = require_service(module)
+    if not hasattr(service, "publish_credential"):
+        raise HTTPException(status_code=404, detail=f"模块 {module} 不支持发布凭据查询")
+    return service.publish_credential(entry_id)
+

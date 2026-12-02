@@ -29,3 +29,6 @@ class EntryPayload(BaseModel):
 class ActionPayload(BaseModel):
     action: str
     remark: str | None = None
+    actor: str | None = None
+    region: str | None = None
+    device_code: str | None = None

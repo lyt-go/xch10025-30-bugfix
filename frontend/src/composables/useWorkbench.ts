@@ -4,10 +4,13 @@ import {
   createEntry,
   downloadEntries,
   listEntries,
+  loadCoverage,
+  loadCredential,
   moduleMeta,
   runAction as applyAction,
+  type ActionContext,
 } from '@/api/backend-service'
-import type { EntryRow } from '@/data/types'
+import type { CoveragePreview, CredentialResult, EntryRow } from '@/data/types'
 
 export const availableRoles = ['张凤龙', '李雪茹', '陈小东', '王国栋', '刘洋', '扎西']
 
@@ -98,7 +101,10 @@ const crossValidateFields: Record<string, { module: string; field: string }> = {
   '种群普查.目标物种': { module: 'species_register', field: '物种名称' },
 }
 
-export function useWorkbench(moduleKey: () => string) {
+export function useWorkbench(
+  moduleKey: () => string,
+  roleSource?: () => string,
+) {
   const meta = computed(() => moduleMeta(moduleKey()))
   const rows = ref<EntryRow[]>([])
   const total = ref(0)
@@ -110,7 +116,16 @@ export function useWorkbench(moduleKey: () => string) {
   const createValues = ref<Record<string, string>>({})
   const createWarnings = ref<Record<string, string>>({})
   const expandedRow = ref<EntryRow | null>(null)
-  const currentRole = ref('')
+  const currentRole = ref(roleSource?.() ?? '')
+  const actionMessage = ref('')
+  const coveragePreview = ref<CoveragePreview | null>(null)
+  const coverageEntryId = ref<number | null>(null)
+  const credential = ref<CredentialResult | null>(null)
+
+  // 页面上的角色选择器与全局角色保持一致。
+  watch(roleSource ?? (() => ''), (value) => {
+    if (value) currentRole.value = value
+  })
 
   const canCreate = computed(() => {
     if (!currentRole.value) return true
@@ -164,13 +179,61 @@ export function useWorkbench(moduleKey: () => string) {
     const allActions = meta.value.actions
     const targets = meta.value.actionTargets
     const currentIndex = meta.value.statuses.indexOf(current)
-    if (currentIndex < 0) return allActions
+    if (!meta.value.coverageActions) {
+      if (currentIndex < 0) return allActions
+      return allActions.filter((action) => {
+        const target = targets[action]
+        if (!target) return false
+        const targetIndex = meta.value.statuses.indexOf(target)
+        return targetIndex > currentIndex || action.includes('退回') || action.includes('重查') || action.includes('更新')
+      })
+    }
+    // 年度总结：发布后只有复核动作；未发布时可提交/审核/发布。
+    if (current === '已发布') {
+      const reviewState = String(row['覆盖复核状态'] ?? '')
+      if (reviewState === '待接领') return ['接领覆盖复核']
+      if (reviewState === '复核中') return ['完成覆盖复核']
+      if (reviewState === '待复核') return ['接领覆盖复核', '发起覆盖复核']
+      return ['发起覆盖复核']
+    }
     return allActions.filter((action) => {
       const target = targets[action]
       if (!target) return false
       const targetIndex = meta.value.statuses.indexOf(target)
-      return targetIndex > currentIndex || action.includes('退回') || action.includes('重查') || action.includes('更新')
+      return targetIndex > currentIndex
     })
+  }
+
+  function hasCoverageCheck(): boolean {
+    return Boolean(meta.value.coverageActions)
+  }
+
+  async function openCoverage(row: EntryRow) {
+    actionMessage.value = ''
+    try {
+      coveragePreview.value = await loadCoverage(meta.value.key, Number(row.id))
+      coverageEntryId.value = Number(row.id)
+    } catch (error) {
+      errorMessage.value = error instanceof Error ? error.message : '覆盖核查读取失败'
+    }
+  }
+
+  function closeCoverage() {
+    coveragePreview.value = null
+    coverageEntryId.value = null
+  }
+
+  async function openCredential(row: EntryRow) {
+    actionMessage.value = ''
+    try {
+      credential.value = await loadCredential(meta.value.key, Number(row.id))
+    } catch (error) {
+      errorMessage.value = error instanceof Error ? error.message : '发布凭据读取失败'
+    }
+  }
+
+  function closeCredential() {
+    credential.value = null
   }
 
   function isWarnAction(action: string): boolean {
@@ -248,10 +311,30 @@ export function useWorkbench(moduleKey: () => string) {
 
   async function runAction(action: string, row: EntryRow) {
     errorMessage.value = ''
+    actionMessage.value = ''
     try {
-      const result = await applyAction(meta.value.key, Number(row.id), action)
+      const context: ActionContext = {
+        actor: currentRole.value || undefined,
+      }
+      if (action === '发起覆盖复核') {
+        // 默认复核本次采证的主设备（凭据第一项），也允许按设备号发起。
+        const raw = row['覆盖证据']
+        const evidence = (typeof raw === 'string' ? [] : raw) as { 设备编号?: string }[] | undefined
+        context.deviceCode = evidence?.[0]?.['设备编号']
+      }
+      if (action === '接领覆盖复核' || action === '完成覆盖复核') {
+        context.region = (row['复核现场组'] as string) || undefined
+      }
+      const result = await applyAction(meta.value.key, Number(row.id), action, context)
+      actionMessage.value = result.message
       if (!result.ok) throw new Error(result.message)
       await reload()
+      if (coverageEntryId.value && meta.value.coverageActions) {
+        coveragePreview.value = await loadCoverage(meta.value.key, coverageEntryId.value)
+      }
+      if (credential.value) {
+        credential.value = await loadCredential(meta.value.key, Number(row.id))
+      }
     } catch (error) {
       errorMessage.value = error instanceof Error ? error.message : '操作失败'
     }
@@ -265,6 +348,7 @@ export function useWorkbench(moduleKey: () => string) {
     rows,
     total,
     errorMessage,
+    actionMessage,
     filters,
     filterFields,
     showCreate,
@@ -277,6 +361,10 @@ export function useWorkbench(moduleKey: () => string) {
     crossRefs,
     stats,
     statusSummary,
+    coveragePreview,
+    coverageEntryId,
+    credential,
+    hasCoverageCheck,
     getRowRefs,
     toggleRowRefs,
     getAvailableActions,
@@ -288,6 +376,10 @@ export function useWorkbench(moduleKey: () => string) {
     openCreate,
     submitCreate,
     runAction,
+    openCoverage,
+    closeCoverage,
+    openCredential,
+    closeCredential,
     reload,
   }
 }

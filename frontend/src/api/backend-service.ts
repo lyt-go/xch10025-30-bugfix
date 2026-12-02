@@ -1,6 +1,13 @@
 import { request } from './client'
 import { moduleMeta } from '@/data/modules'
-import type { ActionResult, EntryRow, OverviewResult, PageResult } from '@/data/types'
+import type {
+  ActionResult,
+  CoveragePreview,
+  CredentialResult,
+  EntryRow,
+  OverviewResult,
+  PageResult,
+} from '@/data/types'
 
 export { moduleMeta }
 
@@ -34,15 +41,47 @@ export async function createEntry(
   return await response.json()
 }
 
+export type ActionContext = {
+  actor?: string
+  region?: string
+  deviceCode?: string
+  remark?: string
+}
+
 export async function runAction(
   key: string,
   id: number,
   action: string,
+  context: ActionContext = {},
 ): Promise<ActionResult> {
   const response = await request(`/api/${key}/${id}/actions`, {
     method: 'POST',
-    body: JSON.stringify({ action }),
+    body: JSON.stringify({
+      action,
+      actor: context.actor,
+      region: context.region,
+      device_code: context.deviceCode,
+      remark: context.remark,
+    }),
   })
+  return await response.json()
+}
+
+export async function loadCoverage(
+  key: string,
+  id: number,
+): Promise<CoveragePreview> {
+  const response = await request(`/api/${key}/${id}/coverage`)
+  if (!response.ok) throw new Error('覆盖核查读取失败')
+  return await response.json()
+}
+
+export async function loadCredential(
+  key: string,
+  id: number,
+): Promise<CredentialResult> {
+  const response = await request(`/api/${key}/${id}/credential`)
+  if (!response.ok) throw new Error('发布凭据读取失败')
   return await response.json()
 }
 

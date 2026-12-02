@@ -35,13 +35,32 @@ class Store:
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             records = self.read(db, module)
-            token = self.active.set((db, module, records))
+            token = self.active.set((db, (module,), {module: records}))
             try:
                 yield
                 db.execute(
                     "UPDATE modules SET records=? WHERE name=?",
                     (json.dumps(records, ensure_ascii=False), module),
                 )
+            finally:
+                self.active.reset(token)
+
+    @contextmanager
+    def edit_modules(self, modules):
+        """多模块原子写事务：动作要同时改写其它模块（如设备归属、报告复核事项）时使用。"""
+        loaded: dict[str, list] = {}
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            for module in modules:
+                loaded[module] = self.read(db, module)
+            token = self.active.set((db, tuple(modules), loaded))
+            try:
+                yield
+                for module, records in loaded.items():
+                    db.execute(
+                        "UPDATE modules SET records=? WHERE name=?",
+                        (json.dumps(records, ensure_ascii=False), module),
+                    )
             finally:
                 self.active.reset(token)
 
@@ -58,8 +77,10 @@ class Store:
     def rows(self, module):
         active = self.active.get()
         if active:
-            db, current, records = active
-            return records if module == current else self.read(db, module)
+            db, _, loaded = active
+            if module in loaded:
+                return loaded[module]
+            return self.read(db, module)
         with closing(self.connect()) as db:
             return self.read(db, module)
 

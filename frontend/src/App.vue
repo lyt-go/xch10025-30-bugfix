@@ -61,5 +61,6 @@ const navItems = [
   { label: "合作项目", path: "/cooperation_project" },
   { label: "数据分析", path: "/data_analysis" },
   { label: "年度总结", path: "/annual_summary" },
+  { label: "设备归属更正", path: "/tracking_correction" },
 ]
 </script>

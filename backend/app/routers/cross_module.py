@@ -105,6 +105,33 @@ def trace_entity(module: str, entry_id: int) -> dict:
     }
 
 
+@router.get("/coverage-reviews")
+def coverage_reviews() -> dict:
+    """各现场组的覆盖复核待办：从已发布报告的发布凭据派生。
+
+    只有本次采证设备所在区能接领；这里按报告返回待接领/复核中的事项与所属现场组。
+    """
+    reviews = []
+    for report in store.rows("annual_summary"):
+        if report.get("status") != "已发布":
+            continue
+        credential = report.get("发布覆盖凭据") or {}
+        items = report.get("复核事项") or []
+        if not items:
+            continue
+        reviews.append({
+            "报告ID": report.get("id"),
+            "报告年份": report.get("报告年份", ""),
+            "覆盖复核状态": report.get("覆盖复核状态", ""),
+            "复核现场组": report.get("复核现场组", ""),
+            "复核接领组": report.get("复核接领组", ""),
+            "发布凭据编号": credential.get("凭据编号", ""),
+            "复核事项": items,
+        })
+    groups = sorted({r["复核现场组"] for r in reviews if r.get("复核现场组")})
+    return {"reviews": reviews, "total": len(reviews), "现场组": groups}
+
+
 @router.get("/chain-status")
 def chain_status() -> dict:
     """数据链路完整性检查：逐条链路统计可用数据量。
